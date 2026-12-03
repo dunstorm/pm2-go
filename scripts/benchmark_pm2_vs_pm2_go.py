@@ -31,6 +31,13 @@ class Sample:
     elapsed_ms: float
 
 
+@dataclass
+class MemorySample:
+    tool: str
+    process_count: int
+    rss_mb: float
+
+
 class CommandError(RuntimeError):
     pass
 
@@ -108,6 +115,9 @@ class Runner:
     def kill_args(self) -> list[str]:
         return ["kill"]
 
+    def daemon_pid(self) -> int | None:
+        return None
+
     def reset_home(self) -> None:
         self.run(self.kill_args(), check=False)
         time.sleep(0.2)
@@ -116,15 +126,50 @@ class Runner:
 
 
 class PM2Runner(Runner):
-    pass
+    def daemon_pid(self) -> int | None:
+        pid_file = self.home / "pm2.pid"
+        if not pid_file.exists():
+            return None
+        try:
+            return int(pid_file.read_text(encoding="utf-8").strip())
+        except ValueError:
+            return None
 
 
 class PM2GoRunner(Runner):
+    def daemon_pid(self) -> int | None:
+        pid_file = self.home / "daemon.pid"
+        if not pid_file.exists():
+            return None
+        try:
+            return int(pid_file.read_text(encoding="utf-8").strip())
+        except ValueError:
+            return None
+
     def reset_home(self) -> None:
         self.run(self.kill_args(), check=False)
         wait_for_port_closed(PM2_GO_PORT)
         shutil.rmtree(self.home, ignore_errors=True)
         self.home.mkdir(parents=True, exist_ok=True)
+
+
+def read_rss_mb(pid: int) -> float | None:
+    completed = subprocess.run(
+        ["ps", "-o", "rss=", "-p", str(pid)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return None
+    raw = completed.stdout.strip()
+    if not raw:
+        return None
+    try:
+        return int(raw) / 1024.0
+    except ValueError:
+        return None
 
 
 def parse_process_counts(value: str) -> list[int]:
@@ -287,6 +332,7 @@ def bench_cold_start(
 
 def bench_running_commands(
     samples: list[Sample],
+    memory_samples: list[MemorySample],
     runner: Runner,
     process_count: int,
     config: Path,
@@ -294,6 +340,14 @@ def bench_running_commands(
 ) -> None:
     runner.reset_home()
     runner.run(runner.start_config_args(config))
+
+    # Measure settled daemon RSS while managing `process_count` processes.
+    time.sleep(0.5)
+    pid = runner.daemon_pid()
+    if pid is not None:
+        rss_mb = read_rss_mb(pid)
+        if rss_mb is not None:
+            memory_samples.append(MemorySample(tool=runner.name, process_count=process_count, rss_mb=rss_mb))
 
     for iteration in range(1, iterations + 1):
         record(samples, runner, process_count, "ls", iteration, runner.timed(runner.list_args()))
@@ -377,6 +431,33 @@ def print_table(samples: list[Sample]) -> None:
         print(f"{count:>2} process(es) {scenario:<14} {verdict}")
 
 
+def print_memory_table(memory_samples: list[MemorySample]) -> None:
+    if not memory_samples:
+        return
+    print()
+    print("Daemon memory footprint (RSS MB, lower is better)")
+    print("-" * 86)
+    by_count: dict[int, dict[str, float]] = {}
+    for sample in memory_samples:
+        by_count.setdefault(sample.process_count, {})[sample.tool] = sample.rss_mb
+
+    print(f"{'procs':>5} {'pm2 (MB)':>12} {'pm2-go (MB)':>14} {'comparison':<30}")
+    print("-" * 86)
+    for count, values in sorted(by_count.items()):
+        pm2_mb = values.get("pm2")
+        pm2_go_mb = values.get("pm2-go")
+        pm2_str = f"{pm2_mb:.1f}" if pm2_mb is not None else "n/a"
+        pm2_go_str = f"{pm2_go_mb:.1f}" if pm2_go_mb is not None else "n/a"
+        verdict = ""
+        if pm2_mb and pm2_go_mb:
+            ratio = pm2_mb / pm2_go_mb
+            if ratio >= 1:
+                verdict = f"pm2-go uses {ratio:.2f}x less RAM"
+            else:
+                verdict = f"pm2 uses {(1 / ratio):.2f}x less RAM"
+        print(f"{count:>5} {pm2_str:>12} {pm2_go_str:>14} {verdict:<30}")
+
+
 def write_outputs(samples: list[Sample], json_path: Path | None, csv_path: Path | None) -> None:
     if json_path:
         json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -450,15 +531,17 @@ def main() -> int:
         print_environment(pm2_bin, pm2_go_bin, args.iterations, args.process_counts)
 
         samples: list[Sample] = []
+        memory_samples: list[MemorySample] = []
         for count in args.process_counts:
             for runner in runners:
                 config = configs[runner.name][count]
                 bench_cold_start(samples, runner, count, config, args.iterations)
-                bench_running_commands(samples, runner, count, config, args.iterations)
+                bench_running_commands(samples, memory_samples, runner, count, config, args.iterations)
                 bench_delete_all(samples, runner, count, config, args.iterations)
                 runner.run(runner.kill_args(), check=False)
 
         print_table(samples)
+        print_memory_table(memory_samples)
         write_outputs(samples, args.json, args.csv)
         return 0
     finally:

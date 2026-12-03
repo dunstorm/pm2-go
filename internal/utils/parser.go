@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -17,33 +18,53 @@ func ParseInt(str string) int {
 	return i
 }
 
+// ParseByteSize parses human-readable byte sizes such as "10K", "256M", "1G", "512KB", or raw byte integers.
+func ParseByteSize(str string) (int64, error) {
+	trimmed := strings.TrimSpace(strings.ToUpper(str))
+	if trimmed == "" {
+		return 0, fmt.Errorf("byte size cannot be empty")
+	}
+
+	multiplier := int64(1)
+	switch {
+	case strings.HasSuffix(trimmed, "GB"):
+		multiplier = 1024 * 1024 * 1024
+		trimmed = strings.TrimSuffix(trimmed, "GB")
+	case strings.HasSuffix(trimmed, "G"):
+		multiplier = 1024 * 1024 * 1024
+		trimmed = strings.TrimSuffix(trimmed, "G")
+	case strings.HasSuffix(trimmed, "MB"):
+		multiplier = 1024 * 1024
+		trimmed = strings.TrimSuffix(trimmed, "MB")
+	case strings.HasSuffix(trimmed, "M"):
+		multiplier = 1024 * 1024
+		trimmed = strings.TrimSuffix(trimmed, "M")
+	case strings.HasSuffix(trimmed, "KB"):
+		multiplier = 1024
+		trimmed = strings.TrimSuffix(trimmed, "KB")
+	case strings.HasSuffix(trimmed, "K"):
+		multiplier = 1024
+		trimmed = strings.TrimSuffix(trimmed, "K")
+	case strings.HasSuffix(trimmed, "B"):
+		trimmed = strings.TrimSuffix(trimmed, "B")
+	}
+
+	trimmed = strings.TrimSpace(trimmed)
+	value, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid byte size %q: %w", str, err)
+	}
+	if value < 0 {
+		return 0, fmt.Errorf("byte size must be non-negative: %q", str)
+	}
+	return value * multiplier, nil
+}
+
 // 10K, 10M, 1G
 func ParseSize(str string) int {
-	var size int
-	var err error
-	if strings.HasSuffix(str, "K") {
-		size, err = strconv.Atoi(strings.TrimSuffix(str, "K"))
-		if err != nil {
-			panic(err)
-		}
-		size = size * 1024
-	} else if strings.HasSuffix(str, "M") {
-		size, err = strconv.Atoi(strings.TrimSuffix(str, "M"))
-		if err != nil {
-			panic(err)
-		}
-		size = size * 1024 * 1024
-	} else if strings.HasSuffix(str, "G") {
-		size, err = strconv.Atoi(strings.TrimSuffix(str, "G"))
-		if err != nil {
-			panic(err)
-		}
-		size = size * 1024 * 1024 * 1024
-	} else {
-		size, err = strconv.Atoi(str)
-		if err != nil {
-			panic(err)
-		}
+	size, err := ParseByteSize(str)
+	if err != nil {
+		panic(err)
 	}
-	return size
+	return int(size)
 }

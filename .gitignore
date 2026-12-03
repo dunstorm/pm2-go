@@ -4,6 +4,8 @@ bin/**
 !bin/.gitkeep
 dist/
 .*
+!.gitignore
+!.dockerignore
 !.goreleaser.yaml
 !.github/
 !.github/**

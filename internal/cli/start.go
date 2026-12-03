@@ -63,15 +63,54 @@ var startCmd = &cobra.Command{
 		}
 
 		// add process to the database
-		cwd, err := os.Getwd()
+		name, err := cmd.Flags().GetString("name")
 		if err != nil {
 			logger.Fatal().Msg(err.Error())
 		}
+		cwd, err := cmd.Flags().GetString("cwd")
+		if err != nil {
+			logger.Fatal().Msg(err.Error())
+		}
+		if cwd == "" {
+			cwd, err = os.Getwd()
+			if err != nil {
+				logger.Fatal().Msg(err.Error())
+			}
+		}
+		autoRestart, err := cmd.Flags().GetBool("autorestart")
+		if err != nil {
+			logger.Fatal().Msg(err.Error())
+		}
+		cronRestart, err := cmd.Flags().GetString("cron-restart")
+		if err != nil {
+			logger.Fatal().Msg(err.Error())
+		}
+		maxMemoryStr, err := cmd.Flags().GetString("max-memory-restart")
+		if err != nil {
+			logger.Fatal().Msg(err.Error())
+		}
+		var maxMemoryBytes int64
+		if maxMemoryStr != "" {
+			maxMemoryBytes, err = utils.ParseByteSize(maxMemoryStr)
+			if err != nil {
+				logger.Fatal().Msg(err.Error())
+			}
+		}
+		watch, err := cmd.Flags().GetBool("watch")
+		if err != nil {
+			logger.Fatal().Msg(err.Error())
+		}
+
 		master.SpawnProcess(app.SpawnParams{
-			ExecutablePath: args[0],
-			Args:           args[1:],
-			Cwd:            cwd,
-			Env:            utils.EnvironmentMap(os.Environ()),
+			Name:             name,
+			ExecutablePath:   args[0],
+			Args:             args[1:],
+			Cwd:              cwd,
+			AutoRestart:      autoRestart,
+			CronRestart:      cronRestart,
+			MaxMemoryRestart: maxMemoryBytes,
+			Watch:            watch,
+			Env:              utils.EnvironmentMap(os.Environ()),
 		})
 
 		renderProcessList()
@@ -81,14 +120,11 @@ var startCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(startCmd)
 
-	// Here you will define your flags and configuration settings.
-
-	// Cobra supports Persistent Flags which will work for this command
-	// and all subcommands, e.g.:
-	// startCmd.PersistentFlags().String("foo", "", "A help for foo")
-
-	// Cobra supports local flags which will only run when this command
-	// is called directly, e.g.:
-	// startCmd.Flags().BoolP("toggle", "t", false, "Help message for toggle")
 	startCmd.Flags().String("env", "", "Use env_<name> values from an ecosystem file")
+	startCmd.Flags().StringP("name", "n", "", "Set a custom process name for a direct command")
+	startCmd.Flags().String("cwd", "", "Set working directory for a direct command")
+	startCmd.Flags().Bool("autorestart", false, "Automatically restart the process if it crashes")
+	startCmd.Flags().String("cron-restart", "", "Restart the process on a 5-field cron schedule")
+	startCmd.Flags().String("max-memory-restart", "", "Restart the process when RSS exceeds size (e.g. 256M, 1G)")
+	startCmd.Flags().Bool("watch", false, "Watch working directory and restart on file changes")
 }

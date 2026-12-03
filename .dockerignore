@@ -1,0 +1,6 @@
+.git
+bin
+dist
+docs
+.playwright-mcp
+.DS_Store

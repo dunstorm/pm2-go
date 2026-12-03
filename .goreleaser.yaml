@@ -11,17 +11,27 @@ builds:
     binary: pm2-go
     env:
       - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X github.com/dunstorm/pm2-go/internal/cli.Version={{ .Version }}
     goos:
       - linux
       - darwin
+    goarch:
+      - amd64
+      - arm64
   - id: pm2-go-web
     main: ./cmd/pm2-go-web
     binary: pm2-go-web
     env:
       - CGO_ENABLED=0
+    ldflags:
+      - -s -w
     goos:
       - linux
       - darwin
+    goarch:
+      - amd64
+      - arm64
 
 archives:
   - id: pm2-go
@@ -36,6 +46,21 @@ archives:
     formats:
       - binary
     name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}"
+
+nfpms:
+  - id: pm2-go
+    package_name: pm2-go
+    ids:
+      - pm2-go
+    vendor: dunstorm
+    homepage: https://github.com/dunstorm/pm2-go
+    maintainer: dunstorm
+    description: Fast, single-binary PM2-inspired process manager written in Go with a built-in web dashboard
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/local/bin
 
 checksum:
   name_template: 'checksums.txt'
