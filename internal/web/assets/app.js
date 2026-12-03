@@ -1,3 +1,5 @@
+const MAX_LIVE_POINTS = 120;
+
 const state = {
   processes: [],
   events: [],
@@ -5,6 +7,13 @@ const state = {
   selectedId: null,
   selectedProcess: null,
   metrics: [],
+  clusterHistory: [],
+  liveMetricsById: new Map(),
+  timeRange: "live",
+  refreshIntervalMs: 1000,
+  refreshTimerId: null,
+  sortKey: "memory",
+  sortDir: "desc",
   activeView: "overview",
   detailTab: "settings",
   filter: "all",
@@ -23,6 +32,7 @@ const state = {
   inFlightActions: new Set(),
   toastTimer: null,
   chartTimer: null,
+  chartMeta: new Map(),
   processRefreshPromise: null,
   processRefreshQueued: false,
   logRequestPromise: null,
@@ -82,11 +92,13 @@ function setIconLabel(element, iconName, text) {
 const els = {
   panels: document.querySelectorAll(".view-panel"),
   navButtons: document.querySelectorAll("[data-view]"),
+  navProcCount: document.querySelector("#nav-proc-count"),
   viewTitle: document.querySelector("#view-title"),
   viewCopy: document.querySelector("#view-copy"),
   error: document.querySelector("#error"),
   refresh: document.querySelector("#refresh"),
   autoRefresh: document.querySelector("#auto-refresh"),
+  refreshRate: document.querySelector("#refresh-rate"),
   updated: document.querySelector("#last-updated"),
   themeToggle: document.querySelector("#theme-toggle"),
   readOnlyBadge: document.querySelector("#read-only-badge"),
@@ -98,6 +110,10 @@ const els = {
   empty: document.querySelector("#empty"),
   overviewProcesses: document.querySelector("#overview-processes"),
   overviewEvents: document.querySelector("#overview-events"),
+  overviewCPUMeta: document.querySelector("#overview-cpu-meta"),
+  overviewMemMeta: document.querySelector("#overview-mem-meta"),
+  overviewCPULegend: document.querySelector("#overview-cpu-legend"),
+  overviewMemLegend: document.querySelector("#overview-memory-legend"),
   detailEmpty: document.querySelector("#detail-empty"),
   detailContent: document.querySelector("#detail-content"),
   detailName: document.querySelector("#detail-name"),
@@ -107,6 +123,8 @@ const els = {
   selectedMemory: document.querySelector("#selected-memory"),
   selectedUptime: document.querySelector("#selected-uptime"),
   metricCount: document.querySelector("#metric-count"),
+  cpuChartStats: document.querySelector("#cpu-chart-stats"),
+  memoryChartStats: document.querySelector("#memory-chart-stats"),
   settingsList: document.querySelector("#settings-list"),
   pathsList: document.querySelector("#paths-list"),
   envSearch: document.querySelector("#env-search"),
@@ -115,6 +133,7 @@ const els = {
   copyConfig: document.querySelector("#copy-config"),
   processSelect: document.querySelector("#process-select"),
   logProcessName: document.querySelector("#log-process-name"),
+  logLineCount: document.querySelector("#log-line-count"),
   logStream: document.querySelector("#log-stream"),
   logLive: document.querySelector("#log-live"),
   logAutoscroll: document.querySelector("#log-autoscroll"),
@@ -136,12 +155,41 @@ const els = {
   confirmCopy: document.querySelector("#confirm-copy"),
   confirmCancel: document.querySelector("#confirm-cancel"),
   confirmRun: document.querySelector("#confirm-run"),
+  tooltip: document.querySelector("#chart-tooltip"),
   toast: document.querySelector("#toast"),
 };
 
 function bindEvents() {
   els.refresh.addEventListener("click", refreshAll);
   els.themeToggle.addEventListener("click", toggleTheme);
+  if (els.refreshRate) {
+    els.refreshRate.addEventListener("change", () => {
+      state.refreshIntervalMs = Number(els.refreshRate.value) || 1000;
+      restartRefreshTimer();
+    });
+  }
+  document.querySelectorAll("[data-time-range]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.timeRange = button.dataset.timeRange;
+      document.querySelectorAll("[data-time-range]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.timeRange === state.timeRange);
+      });
+      renderCharts();
+    });
+  });
+  document.querySelectorAll("th[data-sort]").forEach((header) => {
+    header.addEventListener("click", () => {
+      const key = header.dataset.sort;
+      if (state.sortKey === key) {
+        state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.sortKey = key;
+        state.sortDir = key === "name" || key === "status" ? "asc" : "desc";
+      }
+      renderSortHeaders();
+      renderProcessInventory();
+    });
+  });
   els.search.addEventListener("input", (event) => {
     state.query = event.target.value.trim().toLowerCase();
     renderProcessInventory();
@@ -193,7 +241,7 @@ function bindEvents() {
   });
   document.querySelectorAll("[data-filter-shortcut]").forEach((button) => {
     button.addEventListener("click", () => {
-      const shouldJump = button.classList.contains("summary-card");
+      const shouldJump = button.classList.contains("stat-tile");
       setFilter(button.dataset.filterShortcut, shouldJump);
     });
   });
@@ -205,12 +253,17 @@ function bindEvents() {
   });
   window.addEventListener("resize", () => {
     window.clearTimeout(state.chartTimer);
-    state.chartTimer = window.setTimeout(renderCharts, 120);
+    state.chartTimer = window.setTimeout(renderCharts, 100);
   });
+
+  bindChartHover("#overview-cpu-chart");
+  bindChartHover("#overview-memory-chart");
+  bindChartHover("#cpu-chart");
+  bindChartHover("#memory-chart");
 }
 
 function initTheme() {
-  const theme = window.localStorage.getItem("pm2-go-theme") || "light";
+  const theme = window.localStorage.getItem("pm2-go-theme") || "dark";
   document.documentElement.setAttribute("data-theme", theme);
   renderThemeButton(theme);
 }
@@ -228,6 +281,15 @@ function renderThemeButton(theme) {
   setIconLabel(els.themeToggle, theme === "dark" ? "sun" : "moon", theme === "dark" ? "Light" : "Dark");
 }
 
+function restartRefreshTimer() {
+  if (state.refreshTimerId) {
+    window.clearInterval(state.refreshTimerId);
+  }
+  state.refreshTimerId = window.setInterval(() => {
+    if (els.autoRefresh.checked) refreshAll();
+  }, state.refreshIntervalMs);
+}
+
 function switchView(view) {
   if (!viewMeta[view]) return;
   state.activeView = view;
@@ -239,9 +301,12 @@ function switchView(view) {
   });
   els.viewTitle.textContent = viewMeta[view].title;
   els.viewCopy.textContent = viewMeta[view].copy;
+  hideTooltip();
   if (view === "logs") loadLogs(false);
   if (view === "events") loadEvents();
-  if (view === "processes") renderCharts();
+  if (view === "overview" || view === "processes") {
+    window.requestAnimationFrame(renderCharts);
+  }
 }
 
 async function loadSession() {
@@ -280,6 +345,44 @@ async function runRefreshAll() {
   }
 }
 
+function recordLiveTelemetry(processes) {
+  const now = new Date().toISOString();
+  let totalCPU = 0;
+  let totalMemoryMB = 0;
+  const seen = new Set();
+
+  for (const process of processes) {
+    seen.add(process.id);
+    const cpu = parsePercent(process.cpu);
+    const memoryMB = parseMemoryMB(process.memory);
+    totalCPU += cpu;
+    totalMemoryMB += memoryMB;
+
+    let series = state.liveMetricsById.get(process.id);
+    if (!series) {
+      series = [];
+      state.liveMetricsById.set(process.id, series);
+    }
+    series.push({ timestamp: now, cpu, memory_mb: memoryMB });
+    if (series.length > MAX_LIVE_POINTS) {
+      series.splice(0, series.length - MAX_LIVE_POINTS);
+    }
+  }
+
+  for (const id of state.liveMetricsById.keys()) {
+    if (!seen.has(id)) state.liveMetricsById.delete(id);
+  }
+
+  state.clusterHistory.push({
+    timestamp: now,
+    cpu: Number(totalCPU.toFixed(2)),
+    memory_mb: Number(totalMemoryMB.toFixed(2)),
+  });
+  if (state.clusterHistory.length > MAX_LIVE_POINTS) {
+    state.clusterHistory.splice(0, state.clusterHistory.length - MAX_LIVE_POINTS);
+  }
+}
+
 async function loadProcesses() {
   const requestSeq = ++state.processRequestSeq;
   setError("");
@@ -288,6 +391,7 @@ async function loadProcesses() {
     if (!isCurrentProcessRequest(requestSeq)) return false;
     state.processes = Array.isArray(data.processes) ? data.processes : [];
     state.events = Array.isArray(data.events) ? data.events : state.events;
+    recordLiveTelemetry(state.processes);
 
     if (!isProcessId(state.selectedId) && state.processes.length > 0) {
       state.selectedId = state.processes[0].id;
@@ -302,8 +406,9 @@ async function loadProcesses() {
       resetLogs();
     }
 
-    els.updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    els.updated.textContent = new Date().toLocaleTimeString([], { hour12: false });
     renderAll();
+    renderCharts();
     return true;
   } catch (error) {
     if (!isCurrentProcessRequest(requestSeq)) return false;
@@ -543,6 +648,9 @@ function renderSummary() {
   document.querySelector("#aggregate-memory").textContent = formatMemory(counts.memory);
   document.querySelector("#aggregate-restarts").textContent = String(counts.restarts);
   els.railSummary.textContent = `${counts.online}/${counts.total} online`;
+  if (els.navProcCount) {
+    els.navProcCount.textContent = String(counts.total);
+  }
 
   const title = document.querySelector("#daemon-health-title");
   const pill = document.querySelector("#daemon-health-pill");
@@ -550,21 +658,28 @@ function renderSummary() {
     title.textContent = "No managed processes";
     replacePill(pill, "unknown");
   } else if (counts.unhealthy > 0 || counts.stopped > 0) {
-    title.textContent = `${counts.unhealthy + counts.stopped} process${counts.unhealthy + counts.stopped === 1 ? "" : "es"} need attention`;
+    const attention = counts.unhealthy + counts.stopped;
+    title.textContent = `${attention} process${attention === 1 ? "" : "es"} need attention`;
     replacePill(pill, counts.unhealthy > 0 ? "unhealthy" : "stopped");
   } else {
-    title.textContent = "All tracked processes online";
+    title.textContent = "All processes healthy";
     replacePill(pill, "online");
   }
 }
 
 function renderOverview() {
-  const sorted = [...state.processes].sort((a, b) => processPriority(a) - processPriority(b));
-  const priority = sorted.slice(0, 8);
-  if (priority.length === 0) {
+  const sorted = [...state.processes].sort((a, b) => {
+    const prio = processPriority(a) - processPriority(b);
+    if (prio !== 0) return prio;
+    return parseMemoryMB(b.memory) - parseMemoryMB(a.memory);
+  });
+  const topProcesses = sorted.slice(0, 8);
+  const maxMem = Math.max(1, ...topProcesses.map((p) => parseMemoryMB(p.memory)));
+
+  if (topProcesses.length === 0) {
     els.overviewProcesses.replaceChildren(emptyText("No processes registered."));
   } else {
-    els.overviewProcesses.replaceChildren(...priority.map(priorityRow));
+    els.overviewProcesses.replaceChildren(...topProcesses.map((p) => gaugeRow(p, maxMem)));
   }
   renderHealthBreakdown();
 }
@@ -577,10 +692,10 @@ function renderHealthBreakdown() {
     delayed: state.processes.filter((process) => process.next_start_at).length,
   };
   const rows = [
-    ["rotate-cw", "Auto restart policies", counts.autorestart],
+    ["rotate-cw", "Auto restart", counts.autorestart],
     ["activity", "Health checks", counts.health],
-    ["refresh-cw", "Watch reloads", counts.watch],
-    ["history", "Delayed starts", counts.delayed],
+    ["refresh-cw", "File watch", counts.watch],
+    ["history", "Cron / delayed", counts.delayed],
   ].map(([iconName, text, value]) => {
     const row = document.createElement("div");
     row.className = "health-row";
@@ -595,35 +710,90 @@ function renderHealthBreakdown() {
   document.querySelector("#health-breakdown").replaceChildren(...rows);
 }
 
-function priorityRow(process) {
+function gaugeRow(process, maxMem) {
   const row = document.createElement("button");
-  row.className = "priority-row";
+  row.className = "gauge-row";
   row.type = "button";
   row.addEventListener("click", () => selectProcess(process.id, "processes"));
 
+  const status = normalizeStatus(process.status);
+  const memMB = parseMemoryMB(process.memory);
+  const pct = Math.max(3, Math.min(100, (memMB / maxMem) * 100));
+
+  const top = document.createElement("div");
+  top.className = "gauge-top";
+
   const name = document.createElement("span");
-  name.className = "priority-name";
-  const nameHeader = document.createElement("span");
-  nameHeader.className = "row-title";
+  name.className = "gauge-name";
+  const dot = document.createElement("span");
+  dot.className = `status-dot status-dot-${status}`;
   const strong = document.createElement("strong");
   strong.textContent = process.name || `process-${process.id}`;
-  nameHeader.append(processIcon(process), strong);
-  const sub = document.createElement("small");
-  sub.className = "muted-line";
-  sub.textContent = `${process.cpu || "0.0%"} CPU / ${process.memory || "0.0MB"}`;
-  name.append(nameHeader, sub);
-  row.append(name, statusPill(process.status));
+  name.append(dot, strong);
+
+  const metrics = document.createElement("span");
+  metrics.className = "gauge-metrics";
+  const cpuSpan = document.createElement("span");
+  cpuSpan.textContent = `CPU ${process.cpu || "0.0%"}`;
+  const memSpan = document.createElement("span");
+  memSpan.textContent = `RSS ${process.memory || "0.0MB"}`;
+  metrics.append(cpuSpan, memSpan, statusPill(process.status));
+
+  top.append(name, metrics);
+
+  const track = document.createElement("div");
+  track.className = "gauge-track";
+  const fill = document.createElement("div");
+  fill.className = "gauge-fill";
+  fill.style.width = `${pct.toFixed(1)}%`;
+  track.append(fill);
+
+  row.append(top, track);
   return row;
 }
 
+function renderSortHeaders() {
+  document.querySelectorAll("th[data-sort]").forEach((header) => {
+    header.classList.remove("sort-asc", "sort-desc");
+    if (header.dataset.sort === state.sortKey) {
+      header.classList.add(state.sortDir === "asc" ? "sort-asc" : "sort-desc");
+    }
+  });
+}
+
+function sortProcesses(list) {
+  const dir = state.sortDir === "asc" ? 1 : -1;
+  return [...list].sort((a, b) => {
+    switch (state.sortKey) {
+      case "name":
+        return (a.name || "").localeCompare(b.name || "") * dir;
+      case "status":
+        return (processPriority(a) - processPriority(b)) * dir;
+      case "pid":
+        return ((a.pid || 0) - (b.pid || 0)) * dir;
+      case "cpu":
+        return (parsePercent(a.cpu) - parsePercent(b.cpu)) * dir;
+      case "restarts":
+        return ((a.restarts || 0) - (b.restarts || 0)) * dir;
+      case "memory":
+      default:
+        return (parseMemoryMB(a.memory) - parseMemoryMB(b.memory)) * dir;
+    }
+  });
+}
+
 function renderProcessInventory() {
-  const filtered = visibleProcesses();
-  els.rows.replaceChildren(...filtered.map(processTableRow));
+  const filtered = sortProcesses(visibleProcesses());
+  const maxMem = Math.max(1, ...state.processes.map((p) => parseMemoryMB(p.memory)));
+  const maxCPU = Math.max(5, ...state.processes.map((p) => parsePercent(p.cpu)));
+
+  els.rows.replaceChildren(...filtered.map((p) => processTableRow(p, maxCPU, maxMem)));
   els.empty.hidden = filtered.length !== 0 || Boolean(els.error.textContent);
+  renderSortHeaders();
   updateReadOnlyState();
 }
 
-function processTableRow(process) {
+function processTableRow(process, maxCPU, maxMem) {
   const row = document.createElement("tr");
   row.tabIndex = 0;
   row.className = process.id === state.selectedId ? "selected" : "";
@@ -653,8 +823,8 @@ function processTableRow(process) {
   status.append(statusPill(process.status));
 
   const pid = textCell(process.pid || "-", "num-cell");
-  const cpu = textCell(process.cpu || "0.0%", "num-cell");
-  const memory = textCell(process.memory || "0.0MB", "num-cell");
+  const cpu = barCell(process.cpu || "0.0%", (parsePercent(process.cpu) / maxCPU) * 100, "cell-bar-cpu");
+  const memory = barCell(process.memory || "0.0MB", (parseMemoryMB(process.memory) / maxMem) * 100, "cell-bar-mem");
   const uptime = textCell(process.uptime || "0s", "num-cell");
   const restarts = textCell(String(process.restarts || 0), "num-cell");
 
@@ -663,6 +833,24 @@ function processTableRow(process) {
 
   row.append(name, status, pid, cpu, memory, uptime, restarts, policy);
   return row;
+}
+
+function barCell(text, pct, fillClass) {
+  const td = document.createElement("td");
+  td.className = "num-cell";
+  const wrap = document.createElement("div");
+  wrap.className = "cell-bar-wrap";
+  const value = document.createElement("span");
+  value.textContent = text;
+  const bar = document.createElement("div");
+  bar.className = "cell-bar";
+  const fill = document.createElement("div");
+  fill.className = `cell-bar-fill ${fillClass}`;
+  fill.style.width = `${Math.max(4, Math.min(100, pct)).toFixed(1)}%`;
+  bar.append(fill);
+  wrap.append(value, bar);
+  td.append(wrap);
+  return td;
 }
 
 function visibleProcesses() {
@@ -727,6 +915,14 @@ function renderProcessSelect() {
   }
 }
 
+function activeProcessSeries() {
+  const live = isProcessId(state.selectedId) ? (state.liveMetricsById.get(state.selectedId) || []) : [];
+  if (state.timeRange === "1h") {
+    return state.metrics.length > 0 ? state.metrics : live;
+  }
+  return live.length >= 2 ? live : (state.metrics.length > 0 ? state.metrics : live);
+}
+
 function renderSelectedProcess() {
   const process = currentProcessDetail();
   if (!process) {
@@ -746,7 +942,8 @@ function renderSelectedProcess() {
   els.selectedCPU.textContent = process.cpu || "0.0%";
   els.selectedMemory.textContent = process.memory || "0.0MB";
   els.selectedUptime.textContent = process.uptime || "0s";
-  els.metricCount.textContent = `${state.metrics.length} sample${state.metrics.length === 1 ? "" : "s"}`;
+  const series = activeProcessSeries();
+  els.metricCount.textContent = `${series.length} pts (${state.timeRange === "1h" ? "1h" : "live"})`;
   els.logProcessName.textContent = process.name || `process-${process.id}`;
 
   renderSettings(process);
@@ -772,15 +969,15 @@ function renderSettings(process) {
     ["Min uptime", formatDurationMs(process.min_uptime_ms)],
     ["Restart delay", formatDurationMs(process.restart_delay_ms)],
     ["Backoff delay", formatDurationMs(process.exp_backoff_restart_delay_ms)],
-    ["Max memory restart", formatBytes(process.max_memory_restart)],
+    ["Max memory", formatBytes(process.max_memory_restart)],
     ["Health URL", process.health_check_url || "-"],
     ["Health interval", formatDurationMs(process.health_check_interval_ms)],
     ["Health timeout", formatDurationMs(process.health_check_timeout_ms)],
     ["Watch", yesNo(process.watch)],
     ["Watch interval", formatDurationMs(process.watch_interval_ms)],
     ["Next start", process.next_start_at || "-"],
-    ["Last health check", process.last_health_check_at || "-"],
-    ["Last watch check", process.last_watch_check_at || "-"],
+    ["Last health", process.last_health_check_at || "-"],
+    ["Last watch", process.last_watch_check_at || "-"],
   ];
   fillDefinitionList(els.settingsList, settings);
 }
@@ -789,7 +986,7 @@ function renderPathSettings(process) {
   const paths = [
     ["Executable", process.executable_path || "-"],
     ["Arguments", (process.args || []).join(" ") || "-"],
-    ["Working directory", process.cwd || "-"],
+    ["Working dir", process.cwd || "-"],
     ["Watch paths", (process.watch_paths || []).join(", ") || "-"],
     ["Stdout log", process.log_file_path || "-"],
     ["Stderr log", process.err_file_path || "-"],
@@ -831,13 +1028,13 @@ function renderDetailTabs() {
 
 function renderEvents() {
   fillEventList(els.eventList, state.events, 80);
-  fillEventList(els.overviewEvents, state.events, 6);
+  fillEventList(els.overviewEvents, state.events, 5);
 }
 
 function fillEventList(list, events, limit) {
   const visible = events.slice(0, limit);
   if (visible.length === 0) {
-    list.replaceChildren(eventItem({ type: "event", message: "No events recorded yet.", timestamp: "" }));
+    list.replaceChildren(eventItem({ type: "system", message: "Daemon telemetry connected. Waiting for lifecycle events.", timestamp: "" }));
     return;
   }
   list.replaceChildren(...visible.map(eventItem));
@@ -849,7 +1046,7 @@ function eventItem(event) {
   const title = document.createElement("strong");
   title.textContent = [event.process_name, event.type].filter(Boolean).join(" / ") || event.type || "event";
   const body = document.createElement("span");
-  body.textContent = `${formatTime(event.timestamp)} - ${event.message || ""}`;
+  body.textContent = `${formatTime(event.timestamp)}  ${event.message || ""}`;
   item.append(eventIcon, title, body);
   return item;
 }
@@ -879,26 +1076,26 @@ function renderAdminSettings() {
     {
       title: session.allow_remote ? "Remote binding is allowed" : "Loopback binding is enforced",
       body: session.allow_remote
-        ? "Only expose this behind trusted network controls or a reverse proxy with TLS."
-        : "The dashboard accepts local access unless the host is changed explicitly.",
+        ? "Expose this only behind trusted network controls or a TLS reverse proxy."
+        : "The dashboard accepts local access unless the host flag is changed explicitly.",
     },
     {
-      title: session.secure_cookies ? "Secure cookies are forced" : "Secure cookies follow the request",
+      title: session.secure_cookies ? "Secure cookies are forced" : "Secure cookies follow request TLS",
       body: session.secure_cookies
-        ? "Session cookies are always marked Secure for TLS-terminated proxy deployments."
-        : "Session cookies are marked Secure automatically when the backend request uses TLS.",
+        ? "Session cookies are always marked Secure for TLS-terminated proxies."
+        : "Session cookies are marked Secure automatically when served over TLS.",
     },
     {
       title: session.token_generated ? "Ephemeral token is active" : "Configured token is active",
       body: session.token_generated
-        ? "The server generated a token for this run; copy it from startup output if needed."
-        : "Authentication is backed by the configured PM2_GO_WEB_TOKEN or flag value.",
+        ? "A one-time token was generated at startup; copy it from terminal output if needed."
+        : "Authentication is backed by PM2_GO_WEB_TOKEN or the --token flag.",
     },
     {
-      title: session.dev_reload ? "Development reload is active" : "Embedded assets are active",
+      title: session.dev_reload ? "Development reload is active" : "Embedded static assets active",
       body: session.dev_reload
-        ? "Asset fingerprint polling is enabled for local dashboard development."
-        : "The dashboard is serving the packaged static interface.",
+        ? "Asset fingerprint polling is enabled for local UI development."
+        : "Serving zero-dependency assets embedded inside the pm2-go binary.",
     },
   ];
   els.securityNotice.replaceChildren(
@@ -917,94 +1114,345 @@ function renderAdminSettings() {
   );
 }
 
+/* ---------- Grafana-Grade Time-Series Canvas Engine ---------- */
+
+function themeColors() {
+  const styles = window.getComputedStyle(document.documentElement);
+  return {
+    cpu: styles.getPropertyValue("--series-cpu").trim() || "#5794f2",
+    mem: styles.getPropertyValue("--series-mem").trim() || "#73bf69",
+    grid: document.documentElement.getAttribute("data-theme") === "dark"
+      ? "rgba(255, 255, 255, 0.065)"
+      : "rgba(15, 23, 42, 0.08)",
+    axis: document.documentElement.getAttribute("data-theme") === "dark"
+      ? "rgba(216, 217, 218, 0.56)"
+      : "rgba(20, 23, 28, 0.56)",
+    crosshair: document.documentElement.getAttribute("data-theme") === "dark"
+      ? "rgba(255, 120, 10, 0.65)"
+      : "rgba(217, 93, 0, 0.65)",
+  };
+}
+
+function seriesStats(points, key) {
+  if (!points || points.length === 0) {
+    return { last: 0, avg: 0, max: 0, count: 0 };
+  }
+  const vals = points.map((p) => Number(p[key] || 0));
+  const last = vals[vals.length - 1];
+  const max = Math.max(...vals);
+  const avg = vals.reduce((sum, v) => sum + v, 0) / vals.length;
+  return { last, avg, max, count: vals.length };
+}
+
+function renderOverviewLegend(container, seriesLabel, swatchClass, stats, suffix) {
+  if (!container) return;
+  const decimals = suffix === "%" ? 1 : 1;
+  container.replaceChildren();
+
+  const left = document.createElement("span");
+  left.className = "legend-series";
+  const sw = document.createElement("span");
+  sw.className = `series-swatch ${swatchClass}`;
+  left.append(sw, label(seriesLabel));
+
+  const right = document.createElement("span");
+  right.className = "legend-stats";
+  [
+    ["Last", `${stats.last.toFixed(decimals)}${suffix}`],
+    ["Avg", `${stats.avg.toFixed(decimals)}${suffix}`],
+    ["Max", `${stats.max.toFixed(decimals)}${suffix}`],
+  ].forEach(([name, val]) => {
+    const item = document.createElement("span");
+    item.append(document.createTextNode(name));
+    const strong = document.createElement("strong");
+    strong.textContent = val;
+    item.append(strong);
+    right.append(item);
+  });
+
+  container.append(left, right);
+}
+
 function renderCharts() {
-  const cpuColor = document.documentElement.getAttribute("data-theme") === "dark" ? "#60a5fa" : "#2563eb";
-  const memoryColor = document.documentElement.getAttribute("data-theme") === "dark" ? "#2dd4bf" : "#0f766e";
-  drawChart(document.querySelector("#cpu-chart"), state.metrics, "cpu", cpuColor, "%");
-  drawChart(document.querySelector("#memory-chart"), state.metrics, "memory_mb", memoryColor, "MB");
+  const colors = themeColors();
+
+  // Overview cluster charts
+  const clusterPoints = state.clusterHistory;
+  const cpuStats = seriesStats(clusterPoints, "cpu");
+  const memStats = seriesStats(clusterPoints, "memory_mb");
+
+  if (els.overviewCPUMeta) {
+    els.overviewCPUMeta.textContent = `${clusterPoints.length} pts · ${state.refreshIntervalMs / 1000}s`;
+  }
+  if (els.overviewMemMeta) {
+    els.overviewMemMeta.textContent = `${clusterPoints.length} pts · ${state.refreshIntervalMs / 1000}s`;
+  }
+  renderOverviewLegend(els.overviewCPULegend, "cluster.cpu", "swatch-cpu", cpuStats, "%");
+  renderOverviewLegend(els.overviewMemLegend, "cluster.rss", "swatch-mem", memStats, "MB");
+
+  drawTimeSeries(document.querySelector("#overview-cpu-chart"), clusterPoints, "cpu", colors.cpu, "%", "Cluster CPU");
+  drawTimeSeries(document.querySelector("#overview-memory-chart"), clusterPoints, "memory_mb", colors.mem, "MB", "Cluster Memory");
+
+  // Inspector per-process charts
+  const procPoints = activeProcessSeries();
+  const procCPU = seriesStats(procPoints, "cpu");
+  const procMem = seriesStats(procPoints, "memory_mb");
+  if (els.metricCount) {
+    els.metricCount.textContent = `${procPoints.length} pts (${state.timeRange === "1h" ? "1h" : "live"})`;
+  }
+  if (els.cpuChartStats) {
+    els.cpuChartStats.textContent = `last ${procCPU.last.toFixed(1)}% · max ${procCPU.max.toFixed(1)}%`;
+  }
+  if (els.memoryChartStats) {
+    els.memoryChartStats.textContent = `last ${procMem.last.toFixed(1)}MB · max ${procMem.max.toFixed(1)}MB`;
+  }
+
+  drawTimeSeries(document.querySelector("#cpu-chart"), procPoints, "cpu", colors.cpu, "%", "CPU");
+  drawTimeSeries(document.querySelector("#memory-chart"), procPoints, "memory_mb", colors.mem, "MB", "Memory");
 }
 
 function clearCharts() {
-  drawChart(document.querySelector("#cpu-chart"), [], "cpu", "#2563eb", "%");
-  drawChart(document.querySelector("#memory-chart"), [], "memory_mb", "#0f766e", "MB");
+  const colors = themeColors();
+  drawTimeSeries(document.querySelector("#cpu-chart"), [], "cpu", colors.cpu, "%", "CPU");
+  drawTimeSeries(document.querySelector("#memory-chart"), [], "memory_mb", colors.mem, "MB", "Memory");
 }
 
-function drawChart(canvas, points, key, color, suffix) {
+function niceUpperBound(rawMax, isCPU) {
+  if (isCPU) {
+    if (rawMax <= 1) return 2;
+    if (rawMax <= 5) return 5;
+    if (rawMax <= 10) return 10;
+    if (rawMax <= 25) return 25;
+    if (rawMax <= 50) return 50;
+    return Math.ceil(rawMax / 25) * 25;
+  }
+  if (rawMax <= 10) return 16;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawMax)));
+  const scaled = rawMax / magnitude;
+  if (scaled <= 1.2) return 1.2 * magnitude;
+  if (scaled <= 2) return 2 * magnitude;
+  if (scaled <= 5) return 5 * magnitude;
+  return 10 * magnitude;
+}
+
+function drawTimeSeries(canvas, points, key, color, suffix, seriesName, hoverIndex = -1) {
   if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
   const context = canvas.getContext("2d");
   const ratio = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-  const width = Math.max(1, rect.width || 360);
-  const height = Math.max(120, rect.height || 140);
+  const width = Math.max(120, rect.width);
+  const height = Math.max(100, rect.height);
   canvas.width = Math.floor(width * ratio);
   canvas.height = Math.floor(height * ratio);
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
 
-  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  context.strokeStyle = isDark ? "rgba(255,255,255,0.07)" : "rgba(18,22,28,0.08)";
-  context.lineWidth = 1;
-  for (let i = 1; i < 4; i += 1) {
-    const y = (height / 4) * i;
-    context.beginPath();
-    context.moveTo(0, y);
-    context.lineTo(width, y);
-    context.stroke();
-  }
+  const colors = themeColors();
+  const pad = { left: 48, right: 12, top: 12, bottom: 22 };
+  const plotW = Math.max(20, width - pad.left - pad.right);
+  const plotH = Math.max(20, height - pad.top - pad.bottom);
 
   const values = points.map((point) => Number(point[key] || 0));
-  const max = Math.max(1, ...values);
-  context.fillStyle = isDark ? "rgba(237,241,247,0.54)" : "rgba(18,22,28,0.52)";
-  context.font = "11px ui-sans-serif, system-ui, sans-serif";
-  context.fillText(`${max.toFixed(key === "cpu" ? 0 : 1)}${suffix}`, 10, 18);
+  const rawMax = values.length > 0 ? Math.max(...values) : 1;
+  const upper = niceUpperBound(rawMax, key === "cpu");
+
+  // Horizontal dashed gridlines + Y-axis labels
+  const ticks = 4;
+  context.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+  context.textBaseline = "middle";
+  context.textAlign = "right";
+
+  for (let i = 0; i <= ticks; i += 1) {
+    const frac = i / ticks;
+    const y = pad.top + plotH * (1 - frac);
+    const val = upper * frac;
+
+    context.save();
+    context.strokeStyle = colors.grid;
+    context.lineWidth = 1;
+    if (i > 0) context.setLineDash([2, 3]);
+    context.beginPath();
+    context.moveTo(pad.left, Math.round(y) + 0.5);
+    context.lineTo(width - pad.right, Math.round(y) + 0.5);
+    context.stroke();
+    context.restore();
+
+    context.fillStyle = colors.axis;
+    const tickText = key === "cpu"
+      ? `${val < 10 && val % 1 !== 0 ? val.toFixed(1) : Math.round(val)}%`
+      : `${val >= 100 ? Math.round(val) : val.toFixed(0)}M`;
+    context.fillText(tickText, pad.left - 6, y);
+  }
 
   if (values.length === 0) {
-    context.fillText("No samples yet", 10, height - 14);
+    context.textAlign = "center";
+    context.fillStyle = colors.axis;
+    context.fillText("Collecting samples...", pad.left + plotW / 2, pad.top + plotH / 2);
+    state.chartMeta.set(canvas.id, { points: [], coords: [], key, color, suffix, seriesName, pad, plotW, plotH });
     return;
   }
 
+  // X-axis time labels
+  context.textAlign = "center";
+  context.textBaseline = "top";
+  context.fillStyle = colors.axis;
+  const xTickIndices = values.length <= 2
+    ? [0, values.length - 1]
+    : [0, Math.floor((values.length - 1) / 2), values.length - 1];
+  const uniqueTicks = [...new Set(xTickIndices)];
+  uniqueTicks.forEach((idx) => {
+    const x = values.length === 1
+      ? pad.left + plotW
+      : pad.left + (idx / (values.length - 1)) * plotW;
+    const labelText = shortTime(points[idx]?.timestamp);
+    context.textAlign = idx === 0 ? "left" : (idx === values.length - 1 ? "right" : "center");
+    context.fillText(labelText, x, pad.top + plotH + 6);
+  });
+
+  // Compute coordinates
   const coords = values.map((value, index) => {
-    const x = values.length === 1 ? width - 12 : 10 + (index / (values.length - 1)) * (width - 20);
-    const y = height - 16 - (value / max) * (height - 38);
-    return { x, y };
+    const x = values.length === 1
+      ? pad.left + plotW
+      : pad.left + (index / (values.length - 1)) * plotW;
+    const clamped = Math.max(0, Math.min(upper, value));
+    const y = pad.top + plotH - (clamped / upper) * plotH;
+    return { x, y, value, timestamp: points[index]?.timestamp };
   });
 
+  // Area fill
   context.beginPath();
-  coords.forEach((point, index) => {
-    if (index === 0) context.moveTo(point.x, point.y);
-    else context.lineTo(point.x, point.y);
+  coords.forEach((pt, index) => {
+    if (index === 0) context.moveTo(pt.x, pt.y);
+    else context.lineTo(pt.x, pt.y);
   });
-  context.strokeStyle = color;
-  context.lineWidth = 2.4;
-  context.stroke();
-
-  context.lineTo(coords[coords.length - 1].x, height - 12);
-  context.lineTo(coords[0].x, height - 12);
+  context.lineTo(coords[coords.length - 1].x, pad.top + plotH);
+  context.lineTo(coords[0].x, pad.top + plotH);
   context.closePath();
-  const gradient = context.createLinearGradient(0, 0, 0, height);
-  gradient.addColorStop(0, hexToRgba(color, 0.16));
-  gradient.addColorStop(1, hexToRgba(color, 0));
+  const gradient = context.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+  gradient.addColorStop(0, hexToRgba(color, 0.24));
+  gradient.addColorStop(1, hexToRgba(color, 0.01));
   context.fillStyle = gradient;
   context.fill();
 
-  const last = coords[coords.length - 1];
+  // Line stroke
   context.beginPath();
-  context.arc(last.x, last.y, 4, 0, Math.PI * 2);
+  coords.forEach((pt, index) => {
+    if (index === 0) context.moveTo(pt.x, pt.y);
+    else context.lineTo(pt.x, pt.y);
+  });
+  context.strokeStyle = color;
+  context.lineWidth = 1.9;
+  context.lineJoin = "round";
+  context.stroke();
+
+  // Active point dot (trailing or hovered)
+  const activeIdx = hoverIndex >= 0 && hoverIndex < coords.length ? hoverIndex : coords.length - 1;
+  const active = coords[activeIdx];
+
+  if (hoverIndex >= 0 && hoverIndex < coords.length) {
+    context.save();
+    context.strokeStyle = colors.crosshair;
+    context.lineWidth = 1;
+    context.setLineDash([3, 3]);
+    context.beginPath();
+    context.moveTo(Math.round(active.x) + 0.5, pad.top);
+    context.lineTo(Math.round(active.x) + 0.5, pad.top + plotH);
+    context.stroke();
+    context.restore();
+  }
+
+  context.beginPath();
+  context.arc(active.x, active.y, hoverIndex >= 0 ? 4 : 3, 0, Math.PI * 2);
   context.fillStyle = color;
   context.fill();
+
+  state.chartMeta.set(canvas.id, { points, coords, key, color, suffix, seriesName, pad, plotW, plotH });
 }
+
+function bindChartHover(selector) {
+  const canvas = document.querySelector(selector);
+  if (!canvas) return;
+  canvas.addEventListener("mousemove", (event) => {
+    const meta = state.chartMeta.get(canvas.id);
+    if (!meta || !meta.coords || meta.coords.length === 0) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = event.clientX - rect.left;
+    let nearest = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < meta.coords.length; i += 1) {
+      const dist = Math.abs(meta.coords[i].x - mouseX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = i;
+      }
+    }
+    drawTimeSeries(canvas, meta.points, meta.key, meta.color, meta.suffix, meta.seriesName, nearest);
+    showTooltip(event.clientX, event.clientY, meta.seriesName, meta.color, meta.coords[nearest], meta.suffix);
+  });
+  canvas.addEventListener("mouseleave", () => {
+    const meta = state.chartMeta.get(canvas.id);
+    if (meta && meta.points) {
+      drawTimeSeries(canvas, meta.points, meta.key, meta.color, meta.suffix, meta.seriesName, -1);
+    }
+    hideTooltip();
+  });
+}
+
+function showTooltip(clientX, clientY, seriesName, color, point, suffix) {
+  if (!els.tooltip || !point) return;
+  els.tooltip.replaceChildren();
+  const timeEl = document.createElement("div");
+  timeEl.className = "tooltip-time";
+  timeEl.textContent = shortTime(point.timestamp);
+
+  const row = document.createElement("div");
+  row.className = "tooltip-row";
+  const lbl = document.createElement("span");
+  lbl.className = "tooltip-label";
+  const dot = document.createElement("span");
+  dot.className = "series-swatch";
+  dot.style.background = color;
+  lbl.append(dot, label(seriesName));
+
+  const val = document.createElement("strong");
+  val.textContent = `${point.value.toFixed(1)}${suffix}`;
+  row.append(lbl, val);
+
+  els.tooltip.append(timeEl, row);
+  els.tooltip.hidden = false;
+
+  const offset = 14;
+  const maxX = window.innerWidth - els.tooltip.offsetWidth - 12;
+  const maxY = window.innerHeight - els.tooltip.offsetHeight - 12;
+  els.tooltip.style.left = `${Math.min(maxX, clientX + offset)}px`;
+  els.tooltip.style.top = `${Math.min(maxY, clientY + offset)}px`;
+}
+
+function hideTooltip() {
+  if (els.tooltip) els.tooltip.hidden = true;
+}
+
+/* ---------- Loki-Style Log Renderer ---------- */
 
 function renderLogs() {
   const process = currentProcessDetail();
   if (!process) {
-    els.logViewer.textContent = "Select a process to read logs.";
-    if (!els.logsModal.hidden) els.modalLogViewer.textContent = els.logViewer.textContent;
+    els.logViewer.innerHTML = `<div class="log-empty">Select a process to stream logs.</div>`;
+    if (els.logLineCount) els.logLineCount.textContent = "0 lines";
+    if (!els.logsModal.hidden) els.modalLogViewer.innerHTML = els.logViewer.innerHTML;
     return;
   }
   const stream = state.logStream;
   const lines = state.logLines[stream] || [];
   const filtered = state.logQuery ? lines.filter((line) => line.toLowerCase().includes(state.logQuery)) : lines;
-  const content = filtered.length ? filtered.map(formatLogLine).join("\n") : "No log lines.";
+  if (els.logLineCount) {
+    els.logLineCount.textContent = `${filtered.length} line${filtered.length === 1 ? "" : "s"}`;
+  }
+  const content = filtered.length
+    ? filtered.map((line) => formatLogLine(line, state.logQuery)).join("")
+    : `<div class="log-empty">No matching log lines.</div>`;
 
   const inlineWasBottom = isNearBottom(els.logViewer);
   els.logViewer.innerHTML = content;
@@ -1183,7 +1631,7 @@ function policyTags(process) {
   if (process.health_configured) tags.push(["activity", "health", "good"]);
   if (process.watch) tags.push(["refresh-cw", "watch", "warn"]);
   if (process.cron_restart) tags.push(["history", "cron", "warn"]);
-  if (process.max_memory_restart) tags.push(["database", "memory cap", "warn"]);
+  if (process.max_memory_restart) tags.push(["database", "mem cap", "warn"]);
   if (tags.length === 0) tags.push(["square", "manual", ""]);
 
   tags.forEach(([iconName, text, tone]) => {
@@ -1204,6 +1652,7 @@ function statusPill(status) {
 }
 
 function replacePill(current, status) {
+  if (!current) return;
   const pill = statusPill(status);
   pill.id = current.id;
   current.replaceWith(pill);
@@ -1235,8 +1684,10 @@ function copySelectedConfig() {
 
 function copyVisibleLogs() {
   if (!navigator.clipboard) return;
-  const content = els.logViewer.textContent || "";
-  navigator.clipboard.writeText(content).then(
+  const stream = state.logStream;
+  const lines = state.logLines[stream] || [];
+  const filtered = state.logQuery ? lines.filter((line) => line.toLowerCase().includes(state.logQuery)) : lines;
+  navigator.clipboard.writeText(filtered.join("\n")).then(
     () => showToast("Logs copied."),
     () => showToast("Clipboard copy failed."),
   );
@@ -1351,7 +1802,14 @@ function formatTime(value) {
   if (!value) return "now";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+  return date.toLocaleTimeString([], { hour12: false });
+}
+
+function shortTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour12: false });
 }
 
 function yesNo(value) {
@@ -1369,15 +1827,35 @@ function escapeHTML(value) {
     .replace(/>/g, "&gt;");
 }
 
-function formatLogLine(line) {
-  const escaped = escapeHTML(line);
-  if (escaped.startsWith("[stdout] ")) {
-    return `<span class="log-prefix log-stdout">stdout</span>${escaped.slice(9)}`;
+function highlightQuery(escapedText, query) {
+  if (!query) return escapedText;
+  const safe = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return escapedText.replace(new RegExp(`(${safe})`, "gi"), `<mark class="log-mark">$1</mark>`);
+}
+
+function formatLogLine(line, query) {
+  let badge = "";
+  let body = line;
+  let lineClass = "log-line-out";
+
+  if (line.startsWith("[stdout] ")) {
+    badge = `<span class="log-prefix log-stdout">out</span>`;
+    body = line.slice(9);
+  } else if (line.startsWith("[stderr] ")) {
+    badge = `<span class="log-prefix log-stderr">err</span>`;
+    body = line.slice(9);
+    lineClass = "log-line-err";
   }
-  if (escaped.startsWith("[stderr] ")) {
-    return `<span class="log-prefix log-stderr">stderr</span>${escaped.slice(9)}`;
+
+  const upper = body.toUpperCase();
+  if (lineClass !== "log-line-err" && (upper.includes("WARN") || upper.includes("RETRY"))) {
+    lineClass = "log-line-warn";
+  } else if (upper.includes("ERROR") || upper.includes("FATAL") || upper.includes("PANIC")) {
+    lineClass = "log-line-err";
   }
-  return escaped;
+
+  const safeBody = highlightQuery(escapeHTML(body), query);
+  return `<div class="log-line ${lineClass}">${badge}<span class="log-body">${safeBody}</span></div>`;
 }
 
 function isNearBottom(element) {
@@ -1385,13 +1863,16 @@ function isNearBottom(element) {
 }
 
 function hexToRgba(hex, alpha) {
-  const normalized = hex.replace("#", "");
+  const normalized = hex.replace("#", "").trim();
   const value = normalized.length === 3
     ? normalized.split("").map((char) => char + char).join("")
     : normalized;
   const r = Number.parseInt(value.slice(0, 2), 16);
   const g = Number.parseInt(value.slice(2, 4), 16);
   const b = Number.parseInt(value.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(87, 148, 242, ${alpha})`;
+  }
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
@@ -1401,9 +1882,7 @@ async function bootstrap() {
   switchView("overview");
   await loadSession();
   await refreshAll();
-  window.setInterval(() => {
-    if (els.autoRefresh.checked) refreshAll();
-  }, 1000);
+  restartRefreshTimer();
   window.setInterval(() => {
     if (state.logLive && isProcessId(state.selectedId)) loadLogs(false);
   }, 2000);

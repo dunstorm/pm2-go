@@ -1,23 +1,35 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Sign in - pm2-go Web</title>
+    <title>Sign in - pm2-go</title>
     <link rel="icon" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/app.css">
   </head>
   <body class="login-body">
     <main class="login-shell">
       <section class="login-panel">
-        <p class="eyebrow">pm2-go</p>
-        <h1>Sign in</h1>
+        <div class="login-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg class="brand-icon" viewBox="0 0 24 24">
+              <rect x="2" y="3" width="20" height="8" rx="2"></rect>
+              <rect x="2" y="13" width="20" height="8" rx="2"></rect>
+              <path d="M6 7h.01"></path>
+              <path d="M6 17h.01"></path>
+            </svg>
+          </span>
+          <div>
+            <h1>pm2-go</h1>
+            <p class="muted-line">Process observability console</p>
+          </div>
+        </div>
         <form method="post" action="/auth/login" class="login-form">
           <label>
             <span>Access token</span>
-            <input name="token" type="password" autocomplete="current-password" autofocus required>
+            <input name="token" type="password" autocomplete="current-password" autofocus required placeholder="Enter PM2_GO_WEB_TOKEN">
           </label>
-          <button class="button button-primary" type="submit">Continue</button>
+          <button class="button button-primary" type="submit">Sign in</button>
         </form>
       </section>
     </main>

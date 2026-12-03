@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>pm2-go Admin</title>
+    <title>pm2-go</title>
     <link rel="icon" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/app.css">
     <script src="/assets/app.js" defer></script>
@@ -163,15 +163,22 @@
         <path d="m6 6 12 12"></path>
       </symbol>
     </svg>
+
     <div class="admin-shell">
-      <aside class="side-rail" aria-label="Admin navigation">
+      <aside class="side-rail" aria-label="Primary navigation">
         <header class="brand-block">
-          <p class="eyebrow">Process manager</p>
-          <h1><svg class="brand-icon"><use href="#icon-server"></use></svg>pm2-go</h1>
-          <p id="rail-summary" class="muted-line">Waiting for daemon</p>
+          <div class="brand-row">
+            <span class="brand-mark" aria-hidden="true">
+              <svg class="brand-icon"><use href="#icon-server"></use></svg>
+            </span>
+            <div class="brand-copy">
+              <h1>pm2-go</h1>
+              <p id="rail-summary" class="rail-sub">Connecting...</p>
+            </div>
+          </div>
         </header>
 
-        <nav class="rail-nav" aria-label="Sections">
+        <nav class="rail-nav" aria-label="Dashboard sections">
           <button class="rail-link active" type="button" data-view="overview">
             <svg class="icon"><use href="#icon-layout-dashboard"></use></svg>
             <span>Overview</span>
@@ -179,6 +186,7 @@
           <button class="rail-link" type="button" data-view="processes">
             <svg class="icon"><use href="#icon-table"></use></svg>
             <span>Processes</span>
+            <span id="nav-proc-count" class="nav-counter">0</span>
           </button>
           <button class="rail-link" type="button" data-view="logs">
             <svg class="icon"><use href="#icon-terminal"></use></svg>
@@ -194,9 +202,9 @@
           </button>
         </nav>
 
-        <section class="rail-status" aria-label="Access mode">
-          <div>
-            <span class="field-label">Mode</span>
+        <section class="rail-status" aria-label="Daemon connection posture">
+          <div class="rail-status-row">
+            <span class="field-label">Access</span>
             <strong id="rail-mode">Loading</strong>
           </div>
           <span id="rail-bind" class="compact-pill">loopback</span>
@@ -210,365 +218,383 @@
         </form>
       </aside>
 
-      <main class="admin-main">
+      <div class="workspace-column">
         <header class="command-bar">
           <div class="command-heading">
-            <p class="eyebrow">Admin panel</p>
+            <span class="crumb-root">pm2-go</span>
+            <span class="crumb-sep" aria-hidden="true">/</span>
             <h2 id="view-title">Operations overview</h2>
-            <p id="view-copy" class="muted-line">Live process health, resource usage, and recent control activity.</p>
+            <span id="daemon-health-pill" class="status-pill">unknown</span>
           </div>
 
           <div class="command-actions">
             <span id="read-only-badge" class="mode-badge">Loading</span>
-            <label class="switch">
+            <div class="segmented-control" role="group" aria-label="Time window">
+              <button class="seg-btn active" type="button" data-time-range="live">Live 2m</button>
+              <button class="seg-btn" type="button" data-time-range="1h">Last 1h</button>
+            </div>
+            <label class="toolbar-select" title="Auto refresh interval">
               <input id="auto-refresh" type="checkbox" checked>
-              <span>Auto refresh</span>
+              <span>Live</span>
+              <select id="refresh-rate" aria-label="Refresh interval">
+                <option value="1000" selected>1s</option>
+                <option value="2000">2s</option>
+                <option value="5000">5s</option>
+              </select>
             </label>
             <span id="last-updated" class="timestamp">Waiting</span>
-            <button id="refresh" class="button" type="button">
+            <button id="refresh" class="button toolbar-btn" type="button" title="Refresh now">
               <svg class="icon"><use href="#icon-refresh-cw"></use></svg>
               <span>Refresh</span>
             </button>
-            <button id="theme-toggle" class="button icon-button" type="button">
-              <svg class="icon"><use href="#icon-moon"></use></svg>
-              <span>Dark</span>
+            <button id="theme-toggle" class="button toolbar-btn" type="button" title="Switch color theme">
+              <svg class="icon"><use href="#icon-sun"></use></svg>
+              <span>Light</span>
             </button>
           </div>
         </header>
 
-        <div id="error" class="notice notice-error" hidden></div>
+        <main class="admin-main">
+          <p id="view-copy" class="sr-only">Live process health, resource usage, and recent control activity.</p>
+          <div id="error" class="notice notice-error" hidden></div>
 
-        <section id="overview-view" class="view-panel">
-          <div class="summary-grid" aria-label="Process summary">
-            <button class="summary-card active" type="button" data-filter-shortcut="all">
-              <span class="summary-top">
-                <span class="summary-title">Total</span>
-                <span class="summary-icon"><svg class="icon"><use href="#icon-server"></use></svg></span>
-              </span>
-              <strong id="total-count">0</strong>
-              <small id="total-hint">tracked apps</small>
-            </button>
-            <button class="summary-card" type="button" data-filter-shortcut="online">
-              <span class="summary-top">
-                <span class="summary-title">Online</span>
-                <span class="summary-icon summary-icon-online"><svg class="icon"><use href="#icon-check-circle"></use></svg></span>
-              </span>
-              <strong id="online-count">0</strong>
-              <small>serving now</small>
-            </button>
-            <button class="summary-card warning-card" type="button" data-filter-shortcut="unhealthy">
-              <span class="summary-top">
-                <span class="summary-title">Unhealthy</span>
-                <span class="summary-icon summary-icon-warning"><svg class="icon"><use href="#icon-alert-triangle"></use></svg></span>
-              </span>
-              <strong id="unhealthy-count">0</strong>
-              <small>needs attention</small>
-            </button>
-            <button class="summary-card danger-card" type="button" data-filter-shortcut="stopped">
-              <span class="summary-top">
-                <span class="summary-title">Stopped</span>
-                <span class="summary-icon summary-icon-danger"><svg class="icon"><use href="#icon-square"></use></svg></span>
-              </span>
-              <strong id="stopped-count">0</strong>
-              <small>not running</small>
-            </button>
-          </div>
-
-          <div class="overview-grid">
-            <section class="panel hero-panel">
-              <div class="panel-header">
-                <div>
-                  <p class="eyebrow"><svg class="icon"><use href="#icon-activity"></use></svg>Daemon</p>
-                  <h3 id="daemon-health-title">Connection pending</h3>
-                </div>
-                <span id="daemon-health-pill" class="status-pill">unknown</span>
+          <section id="overview-view" class="view-panel">
+            <div class="stat-row" aria-label="Fleet summary">
+              <button class="stat-tile active" type="button" data-filter-shortcut="all">
+                <span class="stat-label">Tracked apps</span>
+                <strong id="total-count" class="stat-value">0</strong>
+                <span class="stat-bar stat-bar-accent"></span>
+              </button>
+              <button class="stat-tile" type="button" data-filter-shortcut="online">
+                <span class="stat-label">Online</span>
+                <strong id="online-count" class="stat-value stat-value-online">0</strong>
+                <span class="stat-bar stat-bar-online"></span>
+              </button>
+              <button class="stat-tile" type="button" data-filter-shortcut="unhealthy">
+                <span class="stat-label">Unhealthy</span>
+                <strong id="unhealthy-count" class="stat-value stat-value-warning">0</strong>
+                <span class="stat-bar stat-bar-warning"></span>
+              </button>
+              <button class="stat-tile" type="button" data-filter-shortcut="stopped">
+                <span class="stat-label">Stopped</span>
+                <strong id="stopped-count" class="stat-value stat-value-danger">0</strong>
+                <span class="stat-bar stat-bar-danger"></span>
+              </button>
+              <div class="stat-tile stat-tile-static">
+                <span class="stat-label">Cluster CPU</span>
+                <strong id="aggregate-cpu" class="stat-value">0.0%</strong>
+                <span class="stat-bar stat-bar-cpu"></span>
               </div>
-              <div class="hero-stats">
-                <div>
-                  <span class="field-label"><svg class="icon"><use href="#icon-cpu"></use></svg>Aggregate CPU</span>
-                  <strong id="aggregate-cpu">0.0%</strong>
-                </div>
-                <div>
-                  <span class="field-label"><svg class="icon"><use href="#icon-database"></use></svg>Aggregate memory</span>
-                  <strong id="aggregate-memory">0.0MB</strong>
-                </div>
-                <div>
-                  <span class="field-label"><svg class="icon"><use href="#icon-rotate-cw"></use></svg>Restarts</span>
-                  <strong id="aggregate-restarts">0</strong>
-                </div>
+              <div class="stat-tile stat-tile-static">
+                <span class="stat-label">Cluster memory</span>
+                <strong id="aggregate-memory" class="stat-value">0.0MB</strong>
+                <span class="stat-bar stat-bar-mem"></span>
               </div>
-              <div id="health-breakdown" class="health-breakdown"></div>
-            </section>
+            </div>
 
-            <section class="panel">
-              <div class="panel-header">
-                <div>
-                  <p class="eyebrow"><svg class="icon"><use href="#icon-list"></use></svg>Inventory</p>
-                  <h3>Priority processes</h3>
-                </div>
-                <button class="small-button" type="button" data-view-jump="processes">
-                  <svg class="icon"><use href="#icon-table"></use></svg>
-                  <span>Open table</span>
-                </button>
-              </div>
-              <div id="overview-processes" class="priority-list"></div>
-            </section>
-
-            <section class="panel">
-              <div class="panel-header">
-                <div>
-                  <p class="eyebrow"><svg class="icon"><use href="#icon-history"></use></svg>Activity</p>
-                  <h3>Recent events</h3>
-                </div>
-                <button class="small-button" type="button" data-view-jump="events">
-                  <svg class="icon"><use href="#icon-history"></use></svg>
-                  <span>Full timeline</span>
-                </button>
-              </div>
-              <ul id="overview-events" class="event-list compact-events"></ul>
-            </section>
-          </div>
-        </section>
-
-        <section id="processes-view" class="view-panel" hidden>
-          <div class="inventory-layout">
-            <section class="inventory-area">
-              <div class="panel inventory-panel">
-                <div class="table-toolbar">
-                  <div class="search-box">
-                    <span class="search-icon"><svg class="icon"><use href="#icon-search"></use></svg><span>Search</span></span>
-                    <input id="search" type="search" placeholder="Name, command, cwd, args">
+            <div class="telemetry-grid">
+              <section class="panel chart-card">
+                <div class="panel-header">
+                  <div class="panel-title-group">
+                    <span class="series-swatch swatch-cpu" aria-hidden="true"></span>
+                    <h3>Cluster CPU utilization</h3>
                   </div>
-                  <div class="filter-strip" aria-label="Status filter">
-                    <button class="filter-button active" type="button" data-filter-shortcut="all">All</button>
-                    <button class="filter-button" type="button" data-filter-shortcut="online">Online</button>
-                    <button class="filter-button" type="button" data-filter-shortcut="unhealthy">Unhealthy</button>
-                    <button class="filter-button" type="button" data-filter-shortcut="stopped">Stopped</button>
-                  </div>
+                  <span id="overview-cpu-meta" class="panel-meta">0 samples</span>
                 </div>
-
-                <div class="table-wrap">
-                  <table class="process-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Process</th>
-                        <th scope="col">Status</th>
-                        <th scope="col">PID</th>
-                        <th scope="col">CPU</th>
-                        <th scope="col">Memory</th>
-                        <th scope="col">Uptime</th>
-                        <th scope="col">Restarts</th>
-                        <th scope="col">Policy</th>
-                      </tr>
-                    </thead>
-                    <tbody id="process-rows"></tbody>
-                  </table>
+                <div class="canvas-stage">
+                  <canvas id="overview-cpu-chart" height="190"></canvas>
                 </div>
-                <div id="empty" class="empty-state" hidden>No matching processes.</div>
-              </div>
-            </section>
+                <div id="overview-cpu-legend" class="chart-legend"></div>
+              </section>
 
-            <aside class="inspector-panel" aria-label="Selected process">
-              <div id="detail-empty" class="empty-state">
-                Select a process to inspect configuration, charts, and controls.
-              </div>
-              <div id="detail-content" class="inspector-content" hidden>
-                <header class="inspector-header">
-                  <div>
-                    <p class="eyebrow"><svg class="icon"><use href="#icon-server"></use></svg>Selected process</p>
-                    <h3 id="detail-name">Process</h3>
-                    <p id="detail-command" class="code-line"></p>
+              <section class="panel chart-card">
+                <div class="panel-header">
+                  <div class="panel-title-group">
+                    <span class="series-swatch swatch-mem" aria-hidden="true"></span>
+                    <h3>Cluster memory footprint</h3>
                   </div>
-                  <span id="detail-status" class="status-pill">unknown</span>
-                </header>
+                  <span id="overview-mem-meta" class="panel-meta">0 samples</span>
+                </div>
+                <div class="canvas-stage">
+                  <canvas id="overview-memory-chart" height="190"></canvas>
+                </div>
+                <div id="overview-memory-legend" class="chart-legend"></div>
+              </section>
+            </div>
 
-                <div class="action-strip">
-                  <button class="button action-btn" type="button" data-action="start">
-                    <svg class="icon"><use href="#icon-play"></use></svg>
-                    <span>Start</span>
-                  </button>
-                  <button class="button action-btn" type="button" data-action="restart">
-                    <svg class="icon"><use href="#icon-rotate-cw"></use></svg>
-                    <span>Restart</span>
-                  </button>
-                  <button class="button action-btn" type="button" data-action="reload">
-                    <svg class="icon"><use href="#icon-refresh-cw"></use></svg>
-                    <span>Reload</span>
-                  </button>
-                  <button class="button action-btn danger-outline" type="button" data-action="stop">
-                    <svg class="icon"><use href="#icon-square"></use></svg>
-                    <span>Stop</span>
-                  </button>
-                  <button class="button action-btn button-danger" type="button" data-action="delete">
-                    <svg class="icon"><use href="#icon-trash"></use></svg>
-                    <span>Delete</span>
+            <div class="overview-bottom-grid">
+              <section class="panel">
+                <div class="panel-header">
+                  <div class="panel-title-group">
+                    <h3>Process resource allocation</h3>
+                    <span id="daemon-health-title" class="panel-meta">Connection pending</span>
+                  </div>
+                  <button class="small-button" type="button" data-view-jump="processes">
+                    <svg class="icon"><use href="#icon-table"></use></svg>
+                    <span>Open table</span>
                   </button>
                 </div>
+                <div id="overview-processes" class="gauge-list"></div>
+              </section>
 
-                <div class="metric-strip">
-                  <div>
-                    <span class="field-label"><svg class="icon"><use href="#icon-cpu"></use></svg>CPU</span>
-                    <strong id="selected-cpu">0.0%</strong>
+              <div class="overview-side-stack">
+                <section class="panel">
+                  <div class="panel-header">
+                    <h3>Supervision policies</h3>
+                    <span class="panel-meta">Restarts: <strong id="aggregate-restarts">0</strong></span>
                   </div>
-                  <div>
-                    <span class="field-label"><svg class="icon"><use href="#icon-database"></use></svg>Memory</span>
-                    <strong id="selected-memory">0.0MB</strong>
-                  </div>
-                  <div>
-                    <span class="field-label"><svg class="icon"><use href="#icon-activity"></use></svg>Uptime</span>
-                    <strong id="selected-uptime">0s</strong>
-                  </div>
-                </div>
-
-                <section class="chart-panel">
-                  <div class="panel-header tight-header">
-                    <div>
-                      <p class="eyebrow"><svg class="icon"><use href="#icon-chart"></use></svg>Last hour</p>
-                      <h3>Resource trend</h3>
-                    </div>
-                    <span id="metric-count" class="compact-pill">0 samples</span>
-                  </div>
-                  <div class="chart-grid">
-                    <div>
-                      <div class="chart-label">CPU %</div>
-                      <canvas id="cpu-chart" height="140"></canvas>
-                    </div>
-                    <div>
-                      <div class="chart-label">Memory MB</div>
-                      <canvas id="memory-chart" height="140"></canvas>
-                    </div>
-                  </div>
+                  <div id="health-breakdown" class="policy-matrix"></div>
                 </section>
 
-                <div class="detail-tabs" role="tablist" aria-label="Process detail tabs">
-                  <button class="detail-tab active" type="button" data-detail-tab="settings">
-                    <svg class="icon"><use href="#icon-settings"></use></svg>
-                    <span>Settings</span>
-                  </button>
-                  <button class="detail-tab" type="button" data-detail-tab="env">
-                    <svg class="icon"><use href="#icon-key"></use></svg>
-                    <span>Env</span>
-                  </button>
-                  <button class="detail-tab" type="button" data-detail-tab="paths">
-                    <svg class="icon"><use href="#icon-route"></use></svg>
-                    <span>Paths</span>
-                  </button>
-                </div>
-
-                <section id="settings-tab" class="detail-tab-panel">
-                  <div class="section-heading">
-                    <h3>Runtime settings</h3>
-                    <button id="copy-config" class="small-button" type="button">
-                      <svg class="icon"><use href="#icon-copy"></use></svg>
-                      <span>Copy JSON</span>
+                <section class="panel">
+                  <div class="panel-header">
+                    <h3>Recent events</h3>
+                    <button class="small-button" type="button" data-view-jump="events">
+                      <svg class="icon"><use href="#icon-history"></use></svg>
+                      <span>Timeline</span>
                     </button>
                   </div>
-                  <dl id="settings-list" class="settings-list"></dl>
+                  <ul id="overview-events" class="event-list compact-events"></ul>
                 </section>
-
-                <section id="env-tab" class="detail-tab-panel" hidden>
-                  <div class="section-heading">
-                    <h3>Environment keys</h3>
-                    <span id="env-count" class="compact-pill">0 keys</span>
-                  </div>
-                  <div class="search-box compact-search">
-                    <span class="search-icon"><svg class="icon"><use href="#icon-search"></use></svg><span>Filter</span></span>
-                    <input id="env-search" type="search" placeholder="Environment key">
-                  </div>
-                  <div id="env-key-list" class="key-grid"></div>
-                </section>
-
-                <section id="paths-tab" class="detail-tab-panel" hidden>
-                  <dl id="paths-list" class="settings-list"></dl>
-                </section>
-              </div>
-            </aside>
-          </div>
-        </section>
-
-        <section id="logs-view" class="view-panel" hidden>
-          <section class="panel logs-panel">
-            <div class="panel-header logs-header">
-              <div>
-                <p class="eyebrow"><svg class="icon"><use href="#icon-terminal"></use></svg>Live tail</p>
-                <h3 id="log-process-name">No process selected</h3>
-              </div>
-              <div class="log-controls">
-                <select id="process-select" aria-label="Select process"></select>
-                <select id="log-stream" aria-label="Log stream">
-                  <option value="both">stdout + stderr</option>
-                  <option value="out">stdout</option>
-                  <option value="err">stderr</option>
-                </select>
-                <label class="switch">
-                  <input id="log-live" type="checkbox" checked>
-                  <span>Live</span>
-                </label>
-                <label class="switch">
-                  <input id="log-autoscroll" type="checkbox" checked>
-                  <span>Auto-scroll</span>
-                </label>
-                <input id="log-search" type="search" placeholder="Filter logs">
-                <button id="log-copy" class="small-button" type="button">
-                  <svg class="icon"><use href="#icon-copy"></use></svg>
-                  <span>Copy</span>
-                </button>
-                <button id="log-maximize" class="small-button" type="button">
-                  <svg class="icon"><use href="#icon-maximize"></use></svg>
-                  <span>Expand</span>
-                </button>
               </div>
             </div>
-            <pre id="log-viewer" class="log-viewer" aria-label="Process logs"></pre>
           </section>
-        </section>
 
-        <section id="events-view" class="view-panel" hidden>
-          <section class="panel">
-            <div class="panel-header">
-                <div>
-                  <p class="eyebrow"><svg class="icon"><use href="#icon-history"></use></svg>Audit trail</p>
-                  <h3>Control and status events</h3>
+          <section id="processes-view" class="view-panel" hidden>
+            <div class="inventory-layout">
+              <section class="inventory-area">
+                <div class="panel inventory-panel">
+                  <div class="table-toolbar">
+                    <div class="search-box">
+                      <svg class="icon search-glyph"><use href="#icon-search"></use></svg>
+                      <input id="search" type="search" placeholder="Filter by name, command, cwd, or args">
+                    </div>
+                    <div class="filter-strip" aria-label="Status filter">
+                      <button class="filter-button active" type="button" data-filter-shortcut="all">All</button>
+                      <button class="filter-button" type="button" data-filter-shortcut="online">Online</button>
+                      <button class="filter-button" type="button" data-filter-shortcut="unhealthy">Unhealthy</button>
+                      <button class="filter-button" type="button" data-filter-shortcut="stopped">Stopped</button>
+                    </div>
+                  </div>
+
+                  <div class="table-wrap">
+                    <table class="process-table">
+                      <thead>
+                        <tr>
+                          <th scope="col" class="sortable" data-sort="name">Process</th>
+                          <th scope="col" class="sortable" data-sort="status">Status</th>
+                          <th scope="col" class="sortable num-head" data-sort="pid">PID</th>
+                          <th scope="col" class="sortable num-head" data-sort="cpu">CPU</th>
+                          <th scope="col" class="sortable num-head" data-sort="memory">Memory</th>
+                          <th scope="col" class="num-head">Uptime</th>
+                          <th scope="col" class="sortable num-head" data-sort="restarts" title="Restarts">Rst</th>
+                          <th scope="col">Policies</th>
+                        </tr>
+                      </thead>
+                      <tbody id="process-rows"></tbody>
+                    </table>
+                  </div>
+                  <div id="empty" class="empty-state" hidden>No matching processes.</div>
                 </div>
-              <button id="events-refresh" class="small-button" type="button">
-                <svg class="icon"><use href="#icon-refresh-cw"></use></svg>
-                <span>Refresh events</span>
-              </button>
+              </section>
+
+              <aside class="inspector-panel" aria-label="Selected process inspector">
+                <div id="detail-empty" class="empty-state">
+                  Select a process row to inspect telemetry, configuration, and controls.
+                </div>
+                <div id="detail-content" class="inspector-content" hidden>
+                  <header class="inspector-header">
+                    <div class="inspector-title-block">
+                      <h3 id="detail-name">Process</h3>
+                      <p id="detail-command" class="code-line"></p>
+                    </div>
+                    <span id="detail-status" class="status-pill">unknown</span>
+                  </header>
+
+                  <div class="action-strip">
+                    <button class="button action-btn" type="button" data-action="start">
+                      <svg class="icon"><use href="#icon-play"></use></svg>
+                      <span>Start</span>
+                    </button>
+                    <button class="button action-btn" type="button" data-action="restart">
+                      <svg class="icon"><use href="#icon-rotate-cw"></use></svg>
+                      <span>Restart</span>
+                    </button>
+                    <button class="button action-btn" type="button" data-action="reload">
+                      <svg class="icon"><use href="#icon-refresh-cw"></use></svg>
+                      <span>Reload</span>
+                    </button>
+                    <button class="button action-btn danger-outline" type="button" data-action="stop">
+                      <svg class="icon"><use href="#icon-square"></use></svg>
+                      <span>Stop</span>
+                    </button>
+                    <button class="button action-btn button-danger" type="button" data-action="delete">
+                      <svg class="icon"><use href="#icon-trash"></use></svg>
+                      <span>Delete</span>
+                    </button>
+                  </div>
+
+                  <div class="metric-strip">
+                    <div class="mini-stat">
+                      <span class="field-label">CPU</span>
+                      <strong id="selected-cpu">0.0%</strong>
+                    </div>
+                    <div class="mini-stat">
+                      <span class="field-label">Memory</span>
+                      <strong id="selected-memory">0.0MB</strong>
+                    </div>
+                    <div class="mini-stat">
+                      <span class="field-label">Uptime</span>
+                      <strong id="selected-uptime">0s</strong>
+                    </div>
+                  </div>
+
+                  <section class="chart-panel">
+                    <div class="panel-header tight-header">
+                      <h3>Process telemetry</h3>
+                      <span id="metric-count" class="panel-meta">0 samples</span>
+                    </div>
+                    <div class="inspector-chart-stack">
+                      <div class="inspector-chart-block">
+                        <div class="chart-subhead">
+                          <span class="chart-label"><span class="series-swatch swatch-cpu"></span>CPU %</span>
+                          <span id="cpu-chart-stats" class="chart-inline-stats"></span>
+                        </div>
+                        <canvas id="cpu-chart" height="118"></canvas>
+                      </div>
+                      <div class="inspector-chart-block">
+                        <div class="chart-subhead">
+                          <span class="chart-label"><span class="series-swatch swatch-mem"></span>Memory MB</span>
+                          <span id="memory-chart-stats" class="chart-inline-stats"></span>
+                        </div>
+                        <canvas id="memory-chart" height="118"></canvas>
+                      </div>
+                    </div>
+                  </section>
+
+                  <div class="detail-tabs" role="tablist" aria-label="Process details">
+                    <button class="detail-tab active" type="button" data-detail-tab="settings">
+                      <svg class="icon"><use href="#icon-settings"></use></svg>
+                      <span>Settings</span>
+                    </button>
+                    <button class="detail-tab" type="button" data-detail-tab="env">
+                      <svg class="icon"><use href="#icon-key"></use></svg>
+                      <span>Env</span>
+                    </button>
+                    <button class="detail-tab" type="button" data-detail-tab="paths">
+                      <svg class="icon"><use href="#icon-route"></use></svg>
+                      <span>Paths</span>
+                    </button>
+                  </div>
+
+                  <section id="settings-tab" class="detail-tab-panel">
+                    <div class="section-heading">
+                      <h3>Runtime parameters</h3>
+                      <button id="copy-config" class="small-button" type="button">
+                        <svg class="icon"><use href="#icon-copy"></use></svg>
+                        <span>Copy JSON</span>
+                      </button>
+                    </div>
+                    <dl id="settings-list" class="settings-list"></dl>
+                  </section>
+
+                  <section id="env-tab" class="detail-tab-panel" hidden>
+                    <div class="section-heading">
+                      <h3>Redacted environment keys</h3>
+                      <span id="env-count" class="panel-meta">0 keys</span>
+                    </div>
+                    <div class="search-box compact-search">
+                      <svg class="icon search-glyph"><use href="#icon-search"></use></svg>
+                      <input id="env-search" type="search" placeholder="Filter variable name">
+                    </div>
+                    <div id="env-key-list" class="key-grid"></div>
+                  </section>
+
+                  <section id="paths-tab" class="detail-tab-panel" hidden>
+                    <dl id="paths-list" class="settings-list"></dl>
+                  </section>
+                </div>
+              </aside>
             </div>
-            <ul id="event-list" class="event-list timeline-list"></ul>
           </section>
-        </section>
 
-        <section id="settings-view" class="view-panel" hidden>
-          <div class="settings-grid">
+          <section id="logs-view" class="view-panel" hidden>
+            <section class="panel logs-panel">
+              <div class="panel-header logs-header">
+                <div class="panel-title-group">
+                  <svg class="icon accent-icon"><use href="#icon-terminal"></use></svg>
+                  <h3 id="log-process-name">No process selected</h3>
+                  <span id="log-line-count" class="panel-meta">0 lines</span>
+                </div>
+                <div class="log-controls">
+                  <select id="process-select" aria-label="Select process"></select>
+                  <select id="log-stream" aria-label="Log stream">
+                    <option value="both">stdout + stderr</option>
+                    <option value="out">stdout</option>
+                    <option value="err">stderr</option>
+                  </select>
+                  <label class="switch">
+                    <input id="log-live" type="checkbox" checked>
+                    <span>Live</span>
+                  </label>
+                  <label class="switch">
+                    <input id="log-autoscroll" type="checkbox" checked>
+                    <span>Tail</span>
+                  </label>
+                  <input id="log-search" type="search" placeholder="Filter log lines...">
+                  <button id="log-copy" class="small-button" type="button">
+                    <svg class="icon"><use href="#icon-copy"></use></svg>
+                    <span>Copy</span>
+                  </button>
+                  <button id="log-maximize" class="small-button" type="button">
+                    <svg class="icon"><use href="#icon-maximize"></use></svg>
+                    <span>Expand</span>
+                  </button>
+                </div>
+              </div>
+              <div id="log-viewer" class="log-viewer" role="log" aria-label="Process logs"></div>
+            </section>
+          </section>
+
+          <section id="events-view" class="view-panel" hidden>
             <section class="panel">
               <div class="panel-header">
-                <div>
-                  <p class="eyebrow"><svg class="icon"><use href="#icon-shield"></use></svg>Security</p>
-                  <h3>Dashboard access</h3>
-                </div>
-                <span id="settings-mode-pill" class="mode-badge">Loading</span>
+                <h3>Control and status audit log</h3>
+                <button id="events-refresh" class="small-button" type="button">
+                  <svg class="icon"><use href="#icon-refresh-cw"></use></svg>
+                  <span>Refresh</span>
+                </button>
               </div>
-              <dl id="admin-settings-list" class="settings-list settings-list-wide"></dl>
+              <ul id="event-list" class="event-list timeline-list"></ul>
             </section>
+          </section>
 
-            <section class="panel">
-              <div class="panel-header">
-                <div>
-                  <p class="eyebrow"><svg class="icon"><use href="#icon-settings"></use></svg>Runtime</p>
-                  <h3>Admin posture</h3>
+          <section id="settings-view" class="view-panel" hidden>
+            <div class="settings-grid">
+              <section class="panel">
+                <div class="panel-header">
+                  <h3>Dashboard access configuration</h3>
+                  <span id="settings-mode-pill" class="mode-badge">Loading</span>
                 </div>
-              </div>
-              <div id="security-notice" class="posture-list"></div>
-            </section>
-          </div>
-        </section>
-      </main>
+                <dl id="admin-settings-list" class="settings-list settings-list-wide"></dl>
+              </section>
+
+              <section class="panel">
+                <div class="panel-header">
+                  <h3>Security posture</h3>
+                </div>
+                <div id="security-notice" class="posture-list"></div>
+              </section>
+            </div>
+          </section>
+        </main>
+      </div>
     </div>
+
+    <div id="chart-tooltip" class="chart-tooltip" hidden></div>
 
     <div id="confirm-modal" class="modal-backdrop" hidden>
       <section class="confirm-panel" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-        <p class="eyebrow"><svg class="icon"><use href="#icon-alert-triangle"></use></svg>Confirm action</p>
         <h2 id="confirm-title">Delete process?</h2>
         <p id="confirm-copy" class="muted-line">This removes the selected process from daemon management.</p>
         <div class="confirm-actions">
@@ -587,16 +613,13 @@
     <div id="logs-modal" class="modal-backdrop" hidden>
       <section class="modal-panel logs-modal-panel" role="dialog" aria-modal="true" aria-label="Expanded logs">
         <header class="modal-header">
-          <div>
-            <p class="eyebrow"><svg class="icon"><use href="#icon-maximize"></use></svg>Expanded logs</p>
-            <h3 class="modal-title-text">Terminal log viewer</h3>
-          </div>
-          <button id="close-logs-modal" class="button" type="button">
+          <h3 class="modal-title-text">Log console</h3>
+          <button id="close-logs-modal" class="button toolbar-btn" type="button">
             <svg class="icon"><use href="#icon-x"></use></svg>
             <span>Close</span>
           </button>
         </header>
-        <pre id="modal-log-viewer" class="log-viewer modal-log-viewer" aria-label="Expanded logs"></pre>
+        <div id="modal-log-viewer" class="log-viewer modal-log-viewer" role="log" aria-label="Expanded logs"></div>
       </section>
     </div>
 
