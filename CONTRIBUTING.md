@@ -6,7 +6,7 @@ Thanks for your interest in contributing to **PM2-GO**! Bug reports, benchmark f
 
 Requirements:
 
-- Go 1.25+
+- Go 1.26+
 - Linux or macOS
 - Docker (optional, for containerized E2E tests and PM2 benchmarks)
 
